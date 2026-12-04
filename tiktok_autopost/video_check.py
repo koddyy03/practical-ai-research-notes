@@ -39,6 +39,8 @@ class VideoFacts:
     audio_codec: str | None = None
     audio_max_dbfs: float | None = None
     audio_mean_dbfs: float | None = None
+    # 人の声が入っているかの指標(0-100)。会話あり 37〜55 / テロップのみ 23 が実測値。
+    speech_ratio: float | None = None
 
     @property
     def has_audio_track(self) -> bool:
@@ -61,6 +63,7 @@ class VideoFacts:
             "audio_codec": self.audio_codec,
             "audio_max_dbfs": self.audio_max_dbfs,
             "audio_mean_dbfs": self.audio_mean_dbfs,
+            "speech_ratio": self.speech_ratio,
         }
 
 
@@ -180,6 +183,59 @@ def _parse_db(line: str) -> float | None:
         return None
 
 
+def _measure_speech_ratio(path: Path) -> float | None:
+    """「人の声が入っているか」の指標を返す(0-100)。測れなければ None。
+
+    声は 300-3400Hz の包絡が 2-8Hz(音節のリズム)で強く揺れる。街の環境音や
+    定常ノイズはこの帯域の変調が小さい。32ms 窓 / 10ms ホップで帯域のエネルギーを
+    取って包絡を作り、その包絡を 0.5-20Hz で見たときの 2-8Hz の割合を返す。
+
+    実測(2026-12-04、投稿済み7本):
+        会話あり   ucla 37.0 / dtsm 47.5 / statue 46.8 / nov3 49.4 / dolphin 50.5 / kpop 54.7
+        テロップのみ rein 23.0
+    閾値 32% はこの間に引いてある。
+
+    **numpy が無い環境では None を返し、警告を出さない。**
+    ffmpeg の astats で包絡を作る純 Python 版も試したが、同じ素材で
+    会話ありの nov3 が 7.5 になるなど分離できず、採用しなかった(2026-12-04)。
+    誤って「声なし」と判定して不要なBGMを付けるより、黙る方が安全。
+    """
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+    try:
+        out = subprocess.run(
+            ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path),
+             "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+            capture_output=True, timeout=300,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+    x = np.frombuffer(out.stdout, dtype=np.float32)
+    sr, win, hop = 16000, 512, 160          # 32ms 窓 / 10ms ホップ
+    n = (len(x) - win) // hop
+    if n < 200:                              # 2秒未満は判定しない
+        return None
+    freqs = np.fft.rfftfreq(win, 1 / sr)
+    band = (freqs >= 300) & (freqs <= 3400)
+    hann = np.hanning(win)
+    env = np.empty(n)
+    for i in range(n):
+        spec = np.abs(np.fft.rfft(x[i * hop:i * hop + win] * hann))
+        env[i] = np.sqrt((spec[band] ** 2).sum())
+    mean = env.mean()
+    if mean <= 0:
+        return None
+    env = env / mean - 1.0
+    power = np.abs(np.fft.rfft(env * np.hanning(n))) ** 2
+    mod = np.fft.rfftfreq(n, hop / sr)
+    total = power[(mod >= 0.5) & (mod <= 20)].sum()
+    if total <= 0:
+        return None
+    return float(100.0 * power[(mod >= 2) & (mod <= 8)].sum() / total)
+
+
 def probe(path: Path) -> VideoFacts:
     data = _ffprobe(path)
     streams = [s for s in data.get("streams", []) if s.get("codec_type") == "video"]
@@ -218,9 +274,10 @@ def probe(path: Path) -> VideoFacts:
         (s for s in data.get("streams", []) if s.get("codec_type") == "audio"), None
     )
     audio_codec = str(audio.get("codec_name") or "unknown") if audio else None
-    peak_db = mean_db = None
+    peak_db = mean_db = speech = None
     if audio is not None:
         peak_db, mean_db = _measure_loudness(path)
+        speech = _measure_speech_ratio(path)
 
     return VideoFacts(
         width=width,
@@ -233,6 +290,7 @@ def probe(path: Path) -> VideoFacts:
         audio_codec=audio_codec,
         audio_max_dbfs=peak_db,
         audio_mean_dbfs=mean_db,
+        speech_ratio=speech,
     )
 
 
@@ -293,6 +351,14 @@ def check(path: Path, config: dict | None = None) -> CheckResult:
                 f"目安はピーク {peak_floor:.0f} 平均 {mean_floor:.0f} 以上)。"
                 "書き出し時に元音声がミュートされている可能性が高い"
             )
+        elif config.get("warn_text_only", True) and facts.speech_ratio is not None:
+            floor = float(config.get("text_only_speech_ratio_pct", 32.0))
+            if facts.speech_ratio < floor:
+                warn.append(
+                    "人の声が入っていない(テロップだけで見せる動画) "
+                    f"(音節帯域の割合 {facts.speech_ratio:.1f}% < {floor:.0f}%)。"
+                    "環境音だけだと実質無音に聞こえるのでBGMを付ける"
+                )
 
     return CheckResult(ok=not bad, facts=facts, rejections=bad, warnings=warn)
 
