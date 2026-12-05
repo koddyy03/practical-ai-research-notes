@@ -15,9 +15,7 @@
   "silent_audio_max_dbfs": -30.0,
   "silent_audio_mean_dbfs": -45.0,
 
-  "_text_only_comment": "声が入っておらずテロップだけで見せる動画の検出。航大の指示(2026-12-04)「文字だけで訴求してるやつに音楽が入ってない」。無音と同じくBGMを付ける対象にする。閾値は実測(会話あり37.0〜54.7 / テロップのみ23.0)の間を取った。",
-  "warn_text_only": true,
-  "text_only_speech_ratio_pct": 32.0,
+  "_text_only_comment": "声の有無は speech_ratio として facts に出すが、自動警告はしない。2026-12-05に投稿済み8本で測り直したところ テロップのみ41.6 / 会話あり45.3〜67.7 で差が3.7しかなく、閾値では分離できなかった(filter.mp4 を誤って声なしと判定し、危うく本人の声をBGMで消すところだった)。BGMを付けるかはフレームを見て決める。",
 
   "_transcode_comment": "ゲート落ちのうち解像度/fps/容量だけが理由のものを自動で再エンコードする設定。横動画と尺超過は対象外。",
   "transcode_enabled": true,

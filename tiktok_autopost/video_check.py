@@ -186,19 +186,25 @@ def _parse_db(line: str) -> float | None:
 def _measure_speech_ratio(path: Path) -> float | None:
     """「人の声が入っているか」の指標を返す(0-100)。測れなければ None。
 
-    声は 300-3400Hz の包絡が 2-8Hz(音節のリズム)で強く揺れる。街の環境音や
-    定常ノイズはこの帯域の変調が小さい。32ms 窓 / 10ms ホップで帯域のエネルギーを
-    取って包絡を作り、その包絡を 0.5-20Hz で見たときの 2-8Hz の割合を返す。
+    声は 300-3400Hz の包絡が 2-8Hz(音節のリズム)で強く揺れる。環境音は揺れない。
+    **1秒窓ごとに測って中央値を返す。** 動画全体で1回だけ変調スペクトルを取ると、
+    尺が長いほど全体の音量のゆっくりした変動が 0.5-2Hz に乗って 2-8Hz の割合を薄め、
+    **声が入っているのに低く出る**(2026-12-05に filter.mp4 で実際に起きた。全体=30.6 で
+    閾値割れしたが、1秒ごとでは全14区間が 31〜73% で声は全編に入っていた)。
+    窓ごとに測れば尺に依存しない。
 
-    実測(2026-12-04、投稿済み7本):
-        会話あり   ucla 37.0 / dtsm 47.5 / statue 46.8 / nov3 49.4 / dolphin 50.5 / kpop 54.7
-        テロップのみ rein 23.0
-    閾値 32% はこの間に引いてある。
+    **この値だけで「声なし」を自動判定してはいけない。** 実測(2026-12-05、投稿済み8本):
+        テロップのみ rein 41.6
+        会話あり     filter 45.3 / dolphin 55.7 / ucla 56.9 / statue 61.3
+                     dtsm 63.5 / nov3 65.4 / kpop 67.7
+    テロップのみと会話ありの差が 3.7 しかなく、間に線を引くと必ずどちらかを誤判定する。
+    全体で1回測る旧実装(尺依存)でも、1秒窓の中央値を取るこの実装でも分離できなかった。
+    **BGMを付けるかはフレームを見て決める**(静止したテロップ1枚か、発話に合わせて
+    1語ずつ出る字幕か)。この値は参考情報として facts に載せるだけ。
 
     **numpy が無い環境では None を返し、警告を出さない。**
-    ffmpeg の astats で包絡を作る純 Python 版も試したが、同じ素材で
-    会話ありの nov3 が 7.5 になるなど分離できず、採用しなかった(2026-12-04)。
-    誤って「声なし」と判定して不要なBGMを付けるより、黙る方が安全。
+    ffmpeg の astats だけで同じ指標を作る純Python版も試したが分離できなかった
+    (2026-12-04)。その方式を再検討しないこと。
     """
     try:
         import numpy as np
@@ -214,26 +220,39 @@ def _measure_speech_ratio(path: Path) -> float | None:
         return None
     x = np.frombuffer(out.stdout, dtype=np.float32)
     sr, win, hop = 16000, 512, 160          # 32ms 窓 / 10ms ホップ
-    n = (len(x) - win) // hop
-    if n < 200:                              # 2秒未満は判定しない
+    if len(x) < sr * 2:                      # 2秒未満は判定しない
         return None
     freqs = np.fft.rfftfreq(win, 1 / sr)
     band = (freqs >= 300) & (freqs <= 3400)
     hann = np.hanning(win)
-    env = np.empty(n)
-    for i in range(n):
-        spec = np.abs(np.fft.rfft(x[i * hop:i * hop + win] * hann))
-        env[i] = np.sqrt((spec[band] ** 2).sum())
-    mean = env.mean()
-    if mean <= 0:
+
+    def window_ratio(seg) -> float | None:
+        n = (len(seg) - win) // hop
+        if n < 50:
+            return None
+        env = np.empty(n)
+        for i in range(n):
+            spec = np.abs(np.fft.rfft(seg[i * hop:i * hop + win] * hann))
+            env[i] = np.sqrt((spec[band] ** 2).sum())
+        mean = env.mean()
+        if mean <= 0:
+            return None
+        env = env / mean - 1.0
+        power = np.abs(np.fft.rfft(env * np.hanning(n))) ** 2
+        mod = np.fft.rfftfreq(n, hop / sr)
+        total = power[(mod >= 0.5) & (mod <= 20)].sum()
+        if total <= 0:
+            return None
+        return float(100.0 * power[(mod >= 2) & (mod <= 8)].sum() / total)
+
+    ratios = []
+    for s in range(0, len(x) - sr + 1, sr):   # 1秒ごと、重なり無し
+        r = window_ratio(x[s:s + sr])
+        if r is not None:
+            ratios.append(r)
+    if not ratios:
         return None
-    env = env / mean - 1.0
-    power = np.abs(np.fft.rfft(env * np.hanning(n))) ** 2
-    mod = np.fft.rfftfreq(n, hop / sr)
-    total = power[(mod >= 0.5) & (mod <= 20)].sum()
-    if total <= 0:
-        return None
-    return float(100.0 * power[(mod >= 2) & (mod <= 8)].sum() / total)
+    return float(np.median(ratios))
 
 
 def probe(path: Path) -> VideoFacts:
@@ -351,15 +370,6 @@ def check(path: Path, config: dict | None = None) -> CheckResult:
                 f"目安はピーク {peak_floor:.0f} 平均 {mean_floor:.0f} 以上)。"
                 "書き出し時に元音声がミュートされている可能性が高い"
             )
-        elif config.get("warn_text_only", True) and facts.speech_ratio is not None:
-            floor = float(config.get("text_only_speech_ratio_pct", 32.0))
-            if facts.speech_ratio < floor:
-                warn.append(
-                    "人の声が入っていない(テロップだけで見せる動画) "
-                    f"(音節帯域の割合 {facts.speech_ratio:.1f}% < {floor:.0f}%)。"
-                    "環境音だけだと実質無音に聞こえるのでBGMを付ける"
-                )
-
     return CheckResult(ok=not bad, facts=facts, rejections=bad, warnings=warn)
 
 
