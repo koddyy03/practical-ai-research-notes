@@ -1,12 +1,32 @@
 {
   "comment": "Can I Silk Your Hair? シリーズのキャプション規則。コードを触らずにここを編集して更新する。",
 
+  "_hashtag_experiment": {
+    "変更日": "2026-12-07",
+    "指示": "航大「タグかえていいよ」。2026-12-07の週次分析を受けた検証。",
+    "狙い": "フォーマットは街頭シリーズのまま、ハッシュタグだけを英語の発見用タグに差し替えて、US比率が動くかを単独で見る。",
+    "根拠": "11/28のvillain投稿(#villan #japanese #japaneseaccent)は US 27.2% / JP 0.0% / 検索10.7%。固定4タグの13本は US中央値6.0% / JP 46〜88% / 検索中央値2.9%。ただしn=1で、フォーマット・タグ・商品言及・尺が同時に違い分離できていなかった。",
+    "事前に引いた線(後から動かさない)": "新タグで投稿した3本のUS%の中央値が 12% を超えたらタグが効いたと判定する。6%前後のままなら効いていないので、次はフォーマット側(ペルソナ芸)を試す。",
+    "注意": "検索流入が増えてもUSが増えるとは限らない。10/23の投稿は検索64.7%だが US6.0% / JP46.0%(日本語検索と見られる)。判定はUS%で行い、検索%は参考にとどめる。",
+    "旧タグ": ["#cansilkyourhair", "#hairoil", "#hairtransformation", "#silktherich"]
+  },
+
   "fixed_hashtags": [
     "#cansilkyourhair",
-    "#hairoil",
-    "#hairtransformation",
-    "#silktherich"
+    "#silktherich",
+    "#japanese",
+    "#hairtok",
+    "#losangeles"
   ],
+
+  "_hashtag_rationale": {
+    "#cansilkyourhair": "シリーズ名。航大が育ててきたタグなので残す",
+    "#silktherich": "ブランドタグ。残す",
+    "#japanese": "唯一エビデンスのあるタグ(villain投稿で使用)。英単語なので日本語話者は使わず(日本側は#日本/#日本人)、英語圏に寄る",
+    "#hairtok": "TikTokの英語ヘア系コミュニティの入口。外した#hairoil/#hairtransformationの役割を引き継ぐ",
+    "#losangeles": "地理。撮影地がLAなので内容と一致し、US圏に寄せる",
+    "外した理由": "#hairoil と #hairtransformation は英語だが地域性が無く、13本で US中央値6.0%に留まった。枠は5つまでなので発見用に振り替えた"
+  },
 
   "search_terms": [
     "hair oil",
